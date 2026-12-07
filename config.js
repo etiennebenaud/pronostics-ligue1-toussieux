@@ -70,6 +70,12 @@ const CONFIG = {
     // Les matchs déjà joués rapportent 0 pt, cette pénalité s'ajoute en négatif
     penaliteRetard: -5,
 
+    // Règle de pénalité de retard ACTIVE ou non (valeur par défaut).
+    // Désactivée pour la 1re saison. Modifiable à tout moment depuis l'admin
+    // (réglage enregistré en base, prioritaire sur cette valeur).
+    // Désactivée : un retard n'enlève aucun point (les matchs déjà joués restent à 0 pt).
+    penaliteRetardActive: false,
+
     // Retards "offerts" : les N premières soumissions tardives de chaque joueur
     // sur la saison ne sont pas pénalisées (les matchs déjà joués restent à 0 pt).
     // La pénalité ci-dessus ne s'applique qu'à partir du (N+1)e retard.
