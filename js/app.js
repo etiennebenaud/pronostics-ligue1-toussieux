@@ -219,13 +219,18 @@ async function demarrerApp() {
   try {
     const argentSnap = await APP.db.collection('config').doc('general').get();
     APP.argentActif = argentSnap.exists ? (argentSnap.data().argentActif === true) : false;
-  } catch(e) { APP.argentActif = false; }
+    APP.penaliteRetardActive = (argentSnap.exists && typeof argentSnap.data().penaliteRetardActive === 'boolean')
+      ? argentSnap.data().penaliteRetardActive : (CONFIG.regles.penaliteRetardActive === true);
+  } catch(e) { APP.argentActif = false; APP.penaliteRetardActive = (CONFIG.regles.penaliteRetardActive === true); }
   // Écouteur dédié et permanent (PAS dans APP.ecouteurs, qui est vidé à chaque changement d'onglet)
   if (APP._argentUnsub) APP._argentUnsub();
   APP._argentUnsub = APP.db.collection('config').doc('general').onSnapshot(snap => {
     const nouvelleValeur = snap.exists ? (snap.data().argentActif === true) : false;
-    if (nouvelleValeur !== APP.argentActif) {
+    const nouvellePen = (snap.exists && typeof snap.data().penaliteRetardActive === 'boolean')
+      ? snap.data().penaliteRetardActive : (CONFIG.regles.penaliteRetardActive === true);
+    if (nouvelleValeur !== APP.argentActif || nouvellePen !== APP.penaliteRetardActive) {
       APP.argentActif = nouvelleValeur;
+      APP.penaliteRetardActive = nouvellePen;
       // Re-render l'onglet actif pour refléter le changement immédiatement
       const activeTab = document.querySelector('.nav-tab.active')?.dataset?.tab;
       if (activeTab) chargerTab(activeTab);
@@ -427,6 +432,21 @@ function chargerAdmin() {
             0 point
           </option>
         </select>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;
+                      padding:10px 12px;background:var(--color-background-secondary);
+                      border-radius:var(--border-radius-md);cursor:pointer;margin-bottom:6px">
+          <span style="font-size:13px;font-weight:500">Activer la pénalité de retard</span>
+          <input type="checkbox" id="admin-penalite-active" ${penaliteRetardActive() ? 'checked' : ''}
+            onchange="togglePenaliteRetard(this.checked)"
+            style="width:20px;height:20px;cursor:pointer">
+        </label>
+        <p class="text-sm text-muted" style="margin:0 0 10px">
+          ${penaliteRetardActive()
+            ? 'Active : les retards au-delà des retards offerts retirent des points.'
+            : 'Désactivée : un retard ne retire aucun point (les matchs déjà joués restent à 0 pt). Les réglages ci-dessous sont sans effet.'}
+          S'applique instantanément à tout le monde, y compris aux soumissions tardives déjà enregistrées.
+        </p>
+        <div style="${penaliteRetardActive() ? '' : 'opacity:.5'}">
         <label class="profil-label">Pénalité retard (pts)</label>
         <input type="number" class="profil-input" id="admin-penalite"
           value="${CONFIG.regles.penaliteRetard}" max="0" min="-20"
@@ -443,6 +463,7 @@ function chargerAdmin() {
         <p class="text-sm text-muted" style="margin:0 0 10px">
           Applique la règle (retards offerts, puis pénalité) à toutes les soumissions tardives déjà enregistrées. À lancer après un changement de règle.
         </p>
+        </div>
         <div id="resultat-recalc-retards"></div>
         <label class="profil-label">Délai réouverture (heures)</label>
         <input type="number" class="profil-input" id="admin-delai-reouverture"
@@ -889,7 +910,7 @@ function renderGrille(j, data) {
     const etaitTardif = statut?.tardif === true;
     bc.innerHTML = etaitTardif
       ? '<button class="btn-soumettre locked" disabled style="background:var(--or)">'
-        + '⚠️ Pronostics soumis en retard' + ((statut?.penalite ?? CONFIG.regles.penaliteRetard) ? ' (pénalité ' + (statut?.penalite ?? CONFIG.regles.penaliteRetard) + ' pts)' : ' (sans pénalité)') + '</button>'
+        + '⚠️ Pronostics soumis en retard' + (penaliteEffective(statut) ? ' (pénalité ' + penaliteEffective(statut) + ' pts)' : '') + '</button>'
       : '<button class="btn-soumettre locked" disabled>✅ Pronostics soumis et verrouillés</button>';
   } else if (modeRetard) {
     // Réouverture possible : saisie tardive avec avertissement
@@ -977,9 +998,21 @@ async function soumettre(j) {
 // ── Retards "offerts" ─────────────────────────────────────────────
 // Les N premiers retards de la saison (CONFIG.regles.retardsSansPenalite) ne
 // coûtent rien ; la pénalité ne s'applique qu'à partir du (N+1)e.
+function penaliteRetardActive() {
+  return (APP.penaliteRetardActive !== undefined)
+    ? APP.penaliteRetardActive === true
+    : CONFIG.regles.penaliteRetardActive === true;
+}
 function penaliteDuRetard(numeroRetard) {
+  if (!penaliteRetardActive()) return 0;
   const offerts = CONFIG.regles.retardsSansPenalite ?? 0;
   return numeroRetard > offerts ? CONFIG.regles.penaliteRetard : 0;
+}
+// Pénalité réellement appliquée pour un statut : 0 si la règle est désactivée,
+// même si une valeur (ex. -5) est restée enregistrée en base.
+function penaliteEffective(st) {
+  if (!penaliteRetardActive() || !st?.tardif) return 0;
+  return st.penalite || 0;
 }
 
 // Nombre de soumissions tardives déjà faites par ce joueur AVANT la journée j
@@ -991,6 +1024,7 @@ async function compterRetardsAvant(joueurId, j) {
 
 // Phrase de règle affichée au joueur au moment de soumettre en retard
 function texteRegleRetard() {
+  if (!penaliteRetardActive()) return 'Aucune pénalité de points cette saison : seuls les matchs déjà joués ne rapportent rien (0 pt).';
   const n = CONFIG.regles.retardsSansPenalite || 0;
   const p = CONFIG.regles.penaliteRetard;
   return n > 0
@@ -1036,7 +1070,9 @@ async function soumettreTardif(j) {
     if (!confirm(`${nbFuturs - complets} match(s) futur(s) sans pronostic. Soumettre quand même ?`)) return;
   }
 
-  const infoPenalite = penalite === 0
+  const infoPenalite = !penaliteRetardActive()
+    ? '• Aucune pénalité de points (règle désactivée cette saison)'
+    : penalite === 0
     ? '• Retard n°' + numeroRetard + ' de la saison : sans pénalité (' + (CONFIG.regles.retardsSansPenalite || 0) + ' retards offerts)'
     : '• Retard n°' + numeroRetard + ' de la saison : pénalité de ' + penalite + ' pts sur votre total de journée';
   if (!confirm('Confirmer la soumission tardive pour J' + j + ' ?\n'
@@ -1060,7 +1096,7 @@ async function soumettreTardif(j) {
     };
 
     await ref.set({ ...existing, soumissions, statuts }, { merge: true });
-    showToast(penalite === 0 ? `⚠️ Soumission tardive enregistrée (retard n°${numeroRetard}, sans pénalité)` : `⚠️ Soumission tardive enregistrée (${penalite} pts)`, 'warning');
+    showToast(penalite === 0 ? (penaliteRetardActive() ? `⚠️ Soumission tardive enregistrée (retard n°${numeroRetard}, sans pénalité)` : '⚠️ Soumission tardive enregistrée') : `⚠️ Soumission tardive enregistrée (${penalite} pts)`, 'warning');
   } catch(e) {
     console.error(e);
     showToast('Erreur soumission tardive', 'error');
@@ -1361,7 +1397,7 @@ function renderResultats(j, data) {
         // joker (appliqués ensuite au classement) : on l'indique sous le total.
         const st = data.statuts?.[jo.id];
         const hints = [];
-        if (st?.tardif && st?.penalite) hints.push(String(st.penalite).replace('-', '−') + ' ⚠️');
+        if (penaliteEffective(st)) hints.push(String(penaliteEffective(st)).replace('-', '−') + ' ⚠️');
         if (st?.joker === true) hints.push('×2 🃏');
         const hint = hints.length
           ? '<br><small style="font-size:9px;font-weight:400;color:var(--gris);white-space:nowrap">' + hints.join('<br>') + '</small>'
@@ -1382,8 +1418,8 @@ function renderResultats(j, data) {
   // Appliquer pénalités tardives
   APP.joueurs.forEach(jo => {
     const statut = data.statuts?.[jo.id];
-    if (statut?.tardif && statut?.penalite) {
-      totaux[jo.id] = Math.max(0, totaux[jo.id] + statut.penalite);
+    if (penaliteEffective(statut)) {
+      totaux[jo.id] = Math.max(0, totaux[jo.id] + penaliteEffective(statut));
     }
   });
 
@@ -1473,7 +1509,7 @@ function renderResultats(j, data) {
       // Sous-label pour non-soumis ou tardif
       const subLabel = !aSoumis
         ? (tousScores2 ? '<br><small class="ligne-supplement">par défaut</small>' : '')
-        : ((estTardif ? '<br><small class="ligne-supplement">⚠️ tardif (' + ((statJo.penalite ?? CONFIG.regles.penaliteRetard) ? String(statJo.penalite ?? CONFIG.regles.penaliteRetard).replace('-', '−') : 'sans pénalité') + ')</small>' : '')
+        : ((estTardif ? '<br><small class="ligne-supplement">⚠️ tardif' + (penaliteEffective(statJo) ? ' (' + String(penaliteEffective(statJo)).replace('-', '−') + ')' : '') + '</small>' : '')
           + (estJoker  ? '<br><small class="ligne-supplement">🃏 joker ×2</small>' : ''));
 
       // Compteur "bons pronos" en direct (icône seule), et badge si bonus obtenu.
@@ -1779,7 +1815,7 @@ function chargerClassementSaison() {
 
       APP.joueurs.forEach(jo => {
         const st = statuts[jo.id];
-        if (st?.tardif && st?.penalite) ptsJ[jo.id] = Math.max(0, ptsJ[jo.id] + st.penalite);
+        if (penaliteEffective(st)) ptsJ[jo.id] = Math.max(0, ptsJ[jo.id] + penaliteEffective(st));
         // Joker : doubler les points de la journée
         if (st?.joker === true) {
           const base = ptsJ[jo.id];
@@ -2916,6 +2952,7 @@ function sauverRetardsOfferts(val) {
 // Recalcule le numéro de retard et la pénalité de TOUTES les soumissions tardives
 // de la saison, joueur par joueur, dans l'ordre des journées.
 async function recalculerPenalitesRetard() {
+  if (!penaliteRetardActive()) { showToast('La pénalité de retard est désactivée : rien à recalculer', 'warning'); return; }
   const offerts = CONFIG.regles.retardsSansPenalite || 0;
   if (!confirm('Recalculer les pénalités de retard de toutes les journées ?\n'
     + '• Les ' + offerts + ' premiers retards de chaque joueur : sans pénalité\n'
@@ -3361,7 +3398,7 @@ async function verifierMessageFinJournee() {
     }, 0)]));
   APP.joueurs.forEach(jo => {
     const st = statuts[jo.id];
-    if (st?.tardif && st?.penalite) ptsJ[jo.id] = Math.max(0, ptsJ[jo.id] + st.penalite);
+    if (penaliteEffective(st)) ptsJ[jo.id] = Math.max(0, ptsJ[jo.id] + penaliteEffective(st));
     if (st?.joker === true) ptsJ[jo.id] = ptsJ[jo.id] * 2;
   });
   const soumettants = Object.fromEntries(APP.joueurs.filter(jo => soumissions[jo.id]).map(jo => [jo.id, ptsJ[jo.id]]));
@@ -3420,6 +3457,18 @@ function afficherModalFinJournee(j, rang, nbJoueurs, pts, message) {
       <button class="btn-primary" onclick="fermerModal()" style="width:100%">C'est noté !</button>
     </div>`;
   ouvrirModal();
+}
+
+async function togglePenaliteRetard(val) {
+  try {
+    await APP.db.collection('config').doc('general').set({ penaliteRetardActive: !!val }, { merge: true });
+    APP.penaliteRetardActive = !!val;
+    showToast(val ? '⚠️ Pénalité de retard activée' : '✅ Pénalité de retard désactivée', 'success');
+    chargerAdmin();
+  } catch(e) {
+    console.error(e);
+    showToast('Erreur lors de la mise à jour', 'error');
+  }
 }
 
 async function toggleArgentActif(val) {
