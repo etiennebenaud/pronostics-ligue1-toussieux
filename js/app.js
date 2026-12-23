@@ -710,6 +710,15 @@ function calculerBonusJournee(prono, matchs) {
   };
 }
 
+// Points offerts par l'admin à un joueur arrivé en cours de saison : X pts pour chaque
+// journée jusqu'à la journée N (incluse) où il n'a pas de pronostics. Renvoie null sinon.
+function ptsOffertsJournee(jo, numJournee) {
+  const pts = Number(jo?.ptsOffertsParJournee);
+  const jusqua = Number(jo?.ptsOffertsJusquaJournee);
+  if (!(pts > 0) || !(jusqua >= 1)) return null;
+  return numJournee <= jusqua ? pts : null;
+}
+
 function calculerPointsDefaut(totauxSoumettants) {
   const regle = CONFIG.regles.sansPronostic || 'demi_minimum';
   const pts   = Object.values(totauxSoumettants).filter(p => p > 0);
@@ -1440,7 +1449,8 @@ function renderResultats(j, data) {
     const ptsDefaut = calculerPointsDefaut(totauxSoumettants);
     APP.joueurs.forEach(jo => {
       if (!soumissions[jo.id]) {
-        totaux[jo.id] = ptsDefaut;
+        const offert = ptsOffertsJournee(jo, j);
+        totaux[jo.id] = offert !== null ? offert : ptsDefaut;
       }
     });
   }
@@ -1833,7 +1843,11 @@ function chargerClassementSaison() {
       if (tousScores) {
         const soumettants = Object.fromEntries(APP.joueurs.filter(jo => soumissions[jo.id]).map(jo => [jo.id, ptsJ[jo.id]]));
         const def = calculerPointsDefaut(soumettants);
-        APP.joueurs.forEach(jo => { if (!soumissions[jo.id]) ptsJ[jo.id] = def; });
+        APP.joueurs.forEach(jo => {
+          if (soumissions[jo.id]) return;
+          const offert = ptsOffertsJournee(jo, snapData._journeeNum);
+          ptsJ[jo.id] = offert !== null ? offert : def;
+        });
       }
 
       // Bonus "8 ou 9 bons pronos sur 9" — compté aussi dans les stats de saison
@@ -3403,7 +3417,11 @@ async function verifierMessageFinJournee() {
   });
   const soumettants = Object.fromEntries(APP.joueurs.filter(jo => soumissions[jo.id]).map(jo => [jo.id, ptsJ[jo.id]]));
   const def = calculerPointsDefaut(soumettants);
-  APP.joueurs.forEach(jo => { if (!soumissions[jo.id]) ptsJ[jo.id] = def; });
+  APP.joueurs.forEach(jo => {
+    if (soumissions[jo.id]) return;
+    const offert = ptsOffertsJournee(jo, j);
+    ptsJ[jo.id] = offert !== null ? offert : def;
+  });
   APP.joueurs.forEach(jo => {
     const info = calculerBonusJournee(soumissions[jo.id], matchs);
     if (info.bonusObtenu) ptsJ[jo.id] = (ptsJ[jo.id] || 0) + info.ptsBonus;

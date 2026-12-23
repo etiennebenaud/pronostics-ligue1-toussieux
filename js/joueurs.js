@@ -101,8 +101,13 @@ async function chargerAdminJoueurs() {
           <span style="font-size:20px">${j.emoji}</span>
           <div style="flex:1;min-width:0">
             <div style="font-size:13px;font-weight:500;color:var(--color-text-primary)">${j.nom}</div>
-            <div style="font-size:11px;color:var(--color-text-secondary)">${j.equipe || ''} · Code : <code style="background:var(--color-background-tertiary);padding:1px 5px;border-radius:3px;font-size:11px">${j.code}</code></div>
+            <div style="font-size:11px;color:var(--color-text-secondary)">${j.equipe || ''}${(j.ptsOffertsParJournee > 0) ? ' · 🎁 ' + j.ptsOffertsParJournee + ' pts/journée jusqu\'à J' + j.ptsOffertsJusquaJournee : ''} · Code : <code style="background:var(--color-background-tertiary);padding:1px 5px;border-radius:3px;font-size:11px">${j.code}</code></div>
           </div>
+          <button onclick="offrirPointsJoueur(${idx})" title="Points offerts pour les journées passées"
+            style="background:var(--color-background-secondary);border:1px solid var(--color-border-tertiary);
+                   border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;color:var(--color-text-secondary)">
+            🎁
+          </button>
           <button onclick="editerJoueur(${idx})"
             style="background:var(--color-background-secondary);border:1px solid var(--color-border-tertiary);
                    border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;color:var(--color-text-secondary)">
@@ -310,6 +315,44 @@ async function reactiverJoueur(idx) {
   liste[idx].actif = true;
   await sauverJoueurs(liste);
   showToast(`${liste[idx].nom} réactivé !`, 'success');
+  chargerAdminJoueurs();
+}
+
+// Points offerts à un joueur arrivé en cours de saison (ex. 8 pts par journée passée)
+async function offrirPointsJoueur(idx) {
+  const snap = await APP.db.collection('config').doc('joueurs').get();
+  const liste = snap.data().liste;
+  const j = liste[idx];
+
+  const defPts = j.ptsOffertsParJournee > 0 ? j.ptsOffertsParJournee : 8;
+  const saisiPts = prompt(
+    `Points offerts à ${j.nom} pour CHAQUE journée passée où il n'a pas de pronostics.\n` +
+    `(0 pour supprimer cette attribution)`, defPts);
+  if (saisiPts === null) return;
+  const pts = parseInt(saisiPts, 10);
+  if (isNaN(pts) || pts < 0 || pts > 100) { showToast('Nombre de points invalide', 'error'); return; }
+
+  if (pts === 0) {
+    delete liste[idx].ptsOffertsParJournee;
+    delete liste[idx].ptsOffertsJusquaJournee;
+    await sauverJoueurs(liste);
+    showToast(`Attribution retirée pour ${j.nom}`, 'success');
+    chargerAdminJoueurs();
+    return;
+  }
+
+  const defJ = j.ptsOffertsJusquaJournee > 0 ? j.ptsOffertsJusquaJournee : Math.max(1, (APP.journeeActive || 1) - 1);
+  const saisiJ = prompt(
+    `Jusqu'à quelle journée (incluse) ? ${j.nom} recevra ${pts} pts pour les journées 1 à N.\n` +
+    `Ses pronostics saisis sur ces journées, s'il en a, sont conservés et comptent normalement.`, defJ);
+  if (saisiJ === null) return;
+  const n = parseInt(saisiJ, 10);
+  if (isNaN(n) || n < 1 || n > CONFIG.nbJournees) { showToast('Numéro de journée invalide', 'error'); return; }
+
+  liste[idx].ptsOffertsParJournee = pts;
+  liste[idx].ptsOffertsJusquaJournee = n;
+  await sauverJoueurs(liste);
+  showToast(`🎁 ${j.nom} : ${pts} pts × ${n} journée(s) = ${pts * n} pts`, 'success');
   chargerAdminJoueurs();
 }
 
